@@ -1,0 +1,5 @@
+C:/Users/egorz/github-classroom/is-itmo-c-24/labwork9-egorzolotarev/build/CMakeFiles/edit_cache.dir
+C:/Users/egorz/github-classroom/is-itmo-c-24/labwork9-egorzolotarev/build/CMakeFiles/rebuild_cache.dir
+C:/Users/egorz/github-classroom/is-itmo-c-24/labwork9-egorzolotarev/build/bin/CMakeFiles/labwork9.dir
+C:/Users/egorz/github-classroom/is-itmo-c-24/labwork9-egorzolotarev/build/bin/CMakeFiles/edit_cache.dir
+C:/Users/egorz/github-classroom/is-itmo-c-24/labwork9-egorzolotarev/build/bin/CMakeFiles/rebuild_cache.dir
