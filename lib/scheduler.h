@@ -1,123 +1,185 @@
 #pragma once
+
+
+#include "future_result.h"
+#include "my_std.h"
+
 #include <vector>
+#include <unordered_map>
 #include <memory>
-// template <typename Func, typename par1_t, typename par2_t>
-// class Sheduler;
+#include <queue>
+#include <stdexcept>
+#include <cstdint>
+#include <unordered_set>
 
-// /*──────────────────────── trait «это Sheduler» ─────────────────────*/
-// template<class T> struct is_sheduler_impl: std::false_type {};
-// template<class F,class A1,class A2>
-// struct is_sheduler_impl< Sheduler<F,A1,A2> >: std::true_type  {};
+class TTaskScheduler;
 
-// template<class T>
-// inline constexpr bool is_sheduler_v =
-//     is_sheduler_impl< std::remove_cv_t<std::remove_reference_t<T>> >::value;
-
-// /*────────────────────────  unwrap_type  ───────────────────────────*/
-// /* 0)  общая версия: «оставь как есть» */
-// template<class T> struct unwrap_type {
-//     using Decayed = std::remove_cv_t<std::remove_reference_t<T>>;
-//     using type    = Decayed;
-// };
-
-// /* 1)  если сам Sheduler<…>  →  его FuncReturnType */
-// template<class F,class A1,class A2>
-// struct unwrap_type< Sheduler<F,A1,A2> > {
-//     using type = typename Sheduler<F,A1,A2>::FuncReturnType;
-// };
-
-// /* 2)  если указатель на что‑то  →  распаковать то, на что он указывает
-//        (* T может снова быть Sheduler, или Sheduler*, и так рекурсивно) */
-// template<class T>
-// struct unwrap_type< T* > {
-//     using type = typename unwrap_type<T>::type;
-// };
-
-// /* alias‑псевдоним */
-// template<class T>
-// using unwrap_t = typename unwrap_type<T>::type;
-
-
-struct ISheduler {
-  virtual ~ISheduler() = default;
-  virtual void exec() = 0;
-  bool has_res = false;
+class TaskBase {
+public:
+    virtual ~TaskBase() = default;
+    virtual void execute(TTaskScheduler& scheduler) = 0;
+    virtual bool isExecuted() const = 0;
+    virtual void* getResultPtr() = 0;
+    virtual std::exception_ptr getException() const = 0;
 };
 
-template <typename Func, typename par1_t, typename par2_t>
-class Sheduler: public ISheduler {
+template<typename ResultType, typename Callable, typename... Args>
+class TaskImpl : public TaskBase {
 public:
-  Func func;
-  par1_t p1;
-  par2_t p2;
-  typedef FuncResultType;
-  //using FuncReturnType = typename std::invoke_result_t<Func, unwrap_t<par1_t>, unwrap_t<par2_t>>;
-  //FuncReturnType res;
+    TaskImpl(Callable callable, Args... args)
+        : callable_(std::move(callable)), args_(my_forward<Args>(args)...) {}
 
-  Sheduler(Func func, par1_t p1, par2_t p2): func(func), p1(p1), p2(p2){} 
+    void execute(TTaskScheduler& scheduler) override {
+        if (executed_) return;
+        executed_ = true;
 
-  void exec() override{
-    get_res();
-  }
-
-  FuncReturnType get_res(){
-    if (!has_res){
-      has_res = true;
-
-
-
-      // if constexpr (std::is_member_function_pointer_v<Func>) {
-      //   auto pp2 = unwrap(p2); 
-      //   if constexpr (std::is_pointer_v<std::remove_reference_t<par1_t>>) {
-      //     res = (p1->*func)(pp2);     
-      //   } else {
-      //     res = (p1.*func)(pp2);      
-      //   }
-      // } else {
-      //   auto pp1 = unwrap(p1);
-      //   auto pp2 = unwrap(p2);
-      //   res = func(pp1, pp2); 
-      // }
+        try {
+            auto resolvedArgs = resolveArgs(scheduler);
+            result_ = my_apply([this](auto&&... args) {
+                return my_invoke(callable_, my_forward<decltype(args)>(args)...);
+            }, resolvedArgs);
+        } catch (...) {
+            exception_ = std::current_exception();
+        }
     }
 
-    return res;
-  }
+    bool isExecuted() const override { return executed_; }
+    void* getResultPtr() override { return &result_; }
+    std::exception_ptr getException() const override { return exception_; }
+
+private:
+    template<size_t... Is>
+    auto resolveArgsHelper(TTaskScheduler& scheduler, my_index_sequence<Is...>) {
+        return std::make_tuple(resolveArg(std::get<Is>(args_), scheduler)...);
+    }
+
+    auto resolveArgs(TTaskScheduler& scheduler) {
+        return resolveArgsHelper(scheduler, my_index_sequence_for<Args...>{});
+    }
+
+    template<typename Arg>
+    auto resolveArg(const Arg& arg, TTaskScheduler& scheduler) {
+        if constexpr (is_future_result_v<std::decay_t<Arg>>) {
+            return scheduler.template getResult<typename std::decay_t<Arg>::ValueType>(arg.id());
+        } else {
+            return arg;
+        }
+    }
+
+    Callable callable_;
+    std::tuple<Args...> args_;
+    ResultType result_{};
+    std::exception_ptr exception_;
+    bool executed_ = false;
 };
 
-// TODO: Implement scheduler
+
+
 class TTaskScheduler {
 public:
+    template <typename... Ts>
+    struct decay_pack;
 
+    template <typename... Ts>
+    struct decay_pack<std::tuple<Ts...>> {
+        using type = std::tuple<std::decay_t<Ts>...>;
+    };
 
-  std::vector<std::unique_ptr<ISheduler>> objects;
+    template<typename Callable, typename... Args>
+    uint64_t add(Callable&& callable, Args&&... args) {
+        using ArgTypes = std::tuple<Args...>;
+        using ProcessedArgTypes = process_args_t<ArgTypes>;
+        using ResultType = std::invoke_result_t<Callable, resolved_arg_t<Args>...>;
 
-  template <typename Func, typename par1_t, typename par2_t>
-  Sheduler<Func, par1_t, par2_t>* add(Func func, par1_t p1, par2_t p2) {
-    
-    auto uptr = std::make_unique<Sheduler<Func, par1_t, par2_t>>(func, std::move(p1), std::move(p2));
-    Sheduler<Func, par1_t, par2_t>* raw = uptr.get(); 
-
-    objects.push_back(std::move(uptr));   
-    return raw;   
-  }
-
-  template <typename res>
-  auto getFutureResult(auto& id){
-    return id;
-  }
-
-  template <typename res>
-  res getResult(auto id){
-    return id -> get_res();
-  }
-
-  void executeAll(){
-    for (int i = 0; i < objects.size(); i++){
-      if (!objects[i] -> has_res){
-        objects[i] -> exec();
-      }
+        auto task = std::make_unique<TaskImpl<
+            ResultType,
+            std::decay_t<Callable>,
+            std::decay_t<Args>...
+        >>(
+            my_forward<Callable>(callable),
+            my_forward<Args>(args)...
+        );
+        
+        uint64_t id = nextId_++;
+        tasks_[id] = std::move(task);
+        processDependencies(id, my_forward<Args>(args)...);
+        return id;
     }
-  }
+
+    template<typename T>
+    T getResult(uint64_t id) {
+        auto it = tasks_.find(id);
+        if (it == tasks_.end()) throw std::runtime_error("Task not found");
+        
+        TaskBase* task = it->second.get();
+        if (!task->isExecuted()) executeTaskAndDependencies(id);
+        
+        if (task->getException()) std::rethrow_exception(task->getException());
+        return *static_cast<T*>(task->getResultPtr());
+    }
+
+    template<typename T>
+    FutureResult<T> getFutureResult(uint64_t id) {
+        return FutureResult<T>(id);
+    }
+
+    void executeAll() {
+        std::unordered_map<uint64_t, int> inDegree = inDegree_;
+        std::queue<uint64_t> queue;
+
+        for (const auto& [id, _] : tasks_) 
+            if (inDegree[id] == 0) queue.push(id);
+
+        while (!queue.empty()) {
+            uint64_t currentId = queue.front();
+            queue.pop();
+
+            TaskBase* task = tasks_.at(currentId).get();
+            if (!task->isExecuted()) task->execute(*this);
+
+            for (uint64_t dependentId : adjacencyList_[currentId]) 
+                if (--inDegree[dependentId] == 0) queue.push(dependentId);
+        }
+    }
+
+private:
+    template<typename Tuple, size_t... Is>
+    static auto process_args(my_index_sequence<Is...>) {
+        return std::tuple<resolved_arg_t<std::tuple_element_t<Is, Tuple>>...>{};
+    }
+
+    template<typename Tuple>
+    using process_args_t = decltype(process_args<Tuple>(
+        my_make_index_sequence<std::tuple_size_v<Tuple>>{}
+    ));
+
+    template<typename Arg>
+    void processDependencies(uint64_t currentId, Arg&& arg) {
+        if constexpr (is_future_result_v<std::decay_t<Arg>>) {
+            adjacencyList_[arg.id()].push_back(currentId);
+            inDegree_[currentId]++;
+        }
+    }
+
+    template<typename... Args>
+    void processDependencies(uint64_t currentId, Args&&... args) {
+        (processDependencies(currentId, my_forward<Args>(args)), ...);
+    }
+
+    void executeTaskAndDependencies(uint64_t id) {
+        auto* task = tasks_.at(id).get();
+        if (task->isExecuted()) return;
+
+        for (uint64_t depId : adjacencyList_[id]) 
+            executeTaskAndDependencies(depId);
+
+        task->execute(*this);
+    }
+
+    uint64_t nextId_ = 1;
+    std::unordered_map<uint64_t, std::unique_ptr<TaskBase>> tasks_;
+    std::unordered_map<uint64_t, std::vector<uint64_t>> adjacencyList_;
+    std::unordered_map<uint64_t, int> inDegree_;
 };
 
 
